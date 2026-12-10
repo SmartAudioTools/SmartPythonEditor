@@ -15,9 +15,10 @@ import os
 import sys
 
 # Third party imports
-from qtpy.QtCore import QSize, Qt, QThread
+from qtpy.QtCore import QEvent, QSize, Qt, QThread
 from qtpy.QtGui import QColor, QCursor, QPainter
-from qtpy.QtWidgets import QApplication, QStyle, QStyleOptionSlider
+from qtpy.QtWidgets import (
+    QApplication, QStyle, QStyleOptionSlider, QWidget)
 from superqt.utils import qdebounced
 
 # Local imports
@@ -116,6 +117,16 @@ class ScrollFlagArea(Panel):
         # cursor, e.g. when typing.
         editor.sig_cursor_position_changed.connect(self.update_flags)
 
+        # Carte des erreurs DANS la barre de defilement (SmartOS, 31/10/2026, cf.
+        # patch_spyder_carte_dans_barre.py) : les marques sont dessinees par une couche posee sur
+        # la barre verticale, toujours affichee pour qu'un fichier court garde ses marques.
+        editor.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        barre = editor.verticalScrollBar()
+        self._smartos_couche = _SmartosMarquesSurBarre(self, barre)
+        barre.valueChanged.connect(lambda *_ignore: self._smartos_couche.update())
+        barre.rangeChanged.connect(lambda *_ignore: self._smartos_couche.update())
+        self._smartos_couche.setVisible(self.enabled)
+
     @property
     def slider(self):
         """This property holds whether the vertical scrollbar is visible."""
@@ -128,7 +139,15 @@ class ScrollFlagArea(Panel):
 
     def sizeHint(self):
         """Override Qt method"""
-        return QSize(self.WIDTH, 0)
+        # Largeur NULLE (SmartOS) : les marques sont dessinees dans la barre de defilement.
+        return QSize(0, 0)
+
+    def update(self, *args):
+        """Override Qt method : repeint aussi la couche de la barre (SmartOS)."""
+        super().update(*args)
+        couche = getattr(self, '_smartos_couche', None)
+        if couche is not None:
+            couche.update()
 
     def update_flag_colors(self, color_dict):
         """
@@ -186,12 +205,18 @@ class ScrollFlagArea(Panel):
     def paintEvent(self, event):
         """
         Override Qt method.
-        Painting the scroll flag area
 
-        There is two cases:
-            - The scroll bar is moving, in which case paint all flags.
-            - The scroll bar is not moving, only paint flags corresponding
-              to visible lines.
+        Le panneau a une largeur nulle (SmartOS) : les marques sont dessinees
+        par _SmartosMarquesSurBarre, dans la barre de defilement.
+        """
+        painter = QPainter(self)
+        painter.fillRect(event.rect(), self.editor.sideareas_color)
+
+    def _smartos_dessiner_marques(self, painter, largeur):
+        """Dessine les marques sur `painter`, sur une bande de `largeur` px.
+
+        Code de dessin d'origine de paintEvent, la bande prenant la largeur
+        de la barre de defilement au lieu de WIDTH.
         """
         # The area in which the slider handle of the scrollbar may move.
         groove_rect = self.get_scrollbar_groove_rect()
@@ -212,20 +237,12 @@ class ScrollFlagArea(Panel):
         # top of the text editor.
         offset = groove_rect.y()
 
-        # Note that we calculate the pixel metrics required to draw the flags
-        # here instead of using the convenience methods of the ScrollFlagArea
-        # for performance reason.
         rect_x = ceil(self.FLAGS_DX / 2)
-        rect_w = self.WIDTH - self.FLAGS_DX
+        rect_w = max(1, largeur - self.FLAGS_DX)
         rect_h = self.FLAGS_DY
-
-        # Fill the whole painting area
-        painter = QPainter(self)
-        painter.fillRect(event.rect(), self.editor.sideareas_color)
 
         editor = self.editor
 
-        # Define compute_flag_ypos to position the flags:
         # Paint flags for the entire document
         last_line = editor.document().lastBlock().firstLineNumber()
         # The 0.5 offset is used to align the flags with the center of
@@ -297,42 +314,6 @@ class ScrollFlagArea(Panel):
                         frac = block_line / last_line
                         rect_y = ceil(first_y_pos + frac * line_height)
                         painter.drawRect(rect_x, rect_y, rect_w, rect_h)
-
-        # Paint the slider range
-        if not self._unit_testing:
-            modifiers = QApplication.queryKeyboardModifiers()
-        else:
-            modifiers = Qt.KeyboardModifier.NoModifier
-            if self._alt_key_is_down:
-                modifiers |= Qt.KeyboardModifier.AltModifier
-            if self._ctrl_key_is_down:
-                modifiers |= Qt.KeyboardModifier.ControlModifier
-            if self._shift_key_is_down:
-                modifiers |= Qt.KeyboardModifier.ShiftModifier
-            if self._meta_key_is_down:
-                modifiers |= Qt.KeyboardModifier.MetaModifier
-
-        mouse_modifiers = editor.mouse_shortcuts['jump_to_position']
-        modifiers_held = modifiers == mouse_modifiers
-
-        if self.slider:
-            cursor_pos = self.mapFromGlobal(QCursor().pos())
-            is_over_self = self.rect().contains(cursor_pos)
-            is_over_editor = editor.rect().contains(
-                editor.mapFromGlobal(QCursor().pos()))
-            # We use QRect.contains instead of QWidget.underMouse method to
-            # determined if the cursor is over the editor or the flag scrollbar
-            # because the later gives a wrong result when a mouse button
-            # is pressed.
-            if is_over_self or (modifiers_held and is_over_editor):
-                painter.setPen(self._slider_range_color)
-                painter.setBrush(self._slider_range_brush)
-                x, y, width, height = self.make_slider_range(
-                    cursor_pos, scale_factor, offset, groove_rect)
-                painter.drawRect(x, y, width, height)
-                self._range_indicator_is_visible = True
-            else:
-                self._range_indicator_is_visible = False
 
     def enterEvent(self, event):
         """Override Qt method"""
@@ -406,9 +387,11 @@ class ScrollFlagArea(Panel):
         opt = QStyleOptionSlider()
         vsb.initStyleOption(opt)
 
-        # Get the area in which the slider handle may move.
+        # Get the area in which the slider handle may move. Rectangle dans
+        # le repere de la barre (SmartOS) : c'est la que les marques sont
+        # dessinees.
         groove_rect = style.subControlRect(
-            QStyle.CC_ScrollBar, opt, QStyle.SC_ScrollBarGroove, self)
+            QStyle.CC_ScrollBar, opt, QStyle.SC_ScrollBarGroove, vsb)
 
         return groove_rect
 
@@ -473,7 +456,41 @@ class ScrollFlagArea(Panel):
         """Toggle scroll flag area visibility"""
         self.enabled = state
         self.setVisible(state)
+        couche = getattr(self, '_smartos_couche', None)
+        if couche is not None:
+            couche.setVisible(state)
 
     def set_todo_enabled(self, state):
         """Toggle todo flag visibility"""
         self.todo_enabled = state
+
+
+class _SmartosMarquesSurBarre(QWidget):
+    """Couche transparente posee sur la barre de defilement verticale, qui y
+    dessine les marques de la carte des erreurs (SmartOS, 31/10/2026, cf.
+    patch_spyder_carte_dans_barre.py). Transparente aux clics : la barre
+    garde tout son comportement."""
+
+    def __init__(self, area, barre):
+        super().__init__(barre)
+        self._area = area
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        barre.installEventFilter(self)
+        self._recaler(barre)
+
+    def _recaler(self, barre):
+        self.setGeometry(barre.rect())
+        self.raise_()
+
+    def eventFilter(self, obj, event):
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
+            self._recaler(obj)
+        return False
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        try:
+            self._area._smartos_dessiner_marques(painter, self.width())
+        finally:
+            painter.end()

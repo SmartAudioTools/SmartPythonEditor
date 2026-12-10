@@ -41,6 +41,21 @@ def check_qt():
     try:
         import qtpy
         package_name, required_ver = qt_infos[qtpy.API]
+
+        # Ajout SmartOS (_smartos_qt_version_override) : permet d'outrepasser la plage de
+        # version figee en dur ci-dessus via des variables d'environnement, sans avoir a
+        # repatcher ce fichier a chaque nouvelle version de binding Qt testee. Cf.
+        # Commun/scripts/patch_spyder_qt_version_override.py
+        import os as _smartos_os
+        if _smartos_os.environ.get("SPYDER_QT_SKIP_VERSION_CHECK") == "1":
+            return
+        # Pas de borne haute par defaut ([KDE-13], 10/12/2026) : le plafond de l'amont n'est
+        # qu'une prudence, et il empechait le demarrage a chaque montee de PySide6. La borne
+        # basse reste ; SPYDER_QT_MAX_VERSION permet encore d'imposer un plafond pour un essai.
+        required_ver = (
+            _smartos_os.environ.get("SPYDER_QT_MIN_VERSION") or required_ver[0],
+            _smartos_os.environ.get("SPYDER_QT_MAX_VERSION") or "9999",
+        )
         actual_ver = qtpy.QT_VERSION
 
         if actual_ver is None or not (

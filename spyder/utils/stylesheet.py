@@ -16,12 +16,86 @@ import qdarkstyle
 from qstylizer.parser import parse as parse_stylesheet
 import qstylizer.style
 
+
+# ---- SmartOS (_smartos_qstylizer_memo) : fonctions pures de qstylizer memorisees ---------------
+# Chaque regle de style recalculait, dans son __init__, la liste de ses attributs possibles, qui
+# ne depend que de sa classe. Voir spyder_patch/patch_spyder_qstylizer_memo.py du generator.
+def _smartos_qstylizer_memo():
+    import functools
+    import importlib.metadata
+    from qstylizer.descriptor.stylerule import StyleRuleParent
+
+    # Le partage des resultats suppose que qstylizer ne les modifie pas : verifie pour 0.2.x.
+    if not importlib.metadata.version("qstylizer").startswith("0.2."):
+        return
+
+    def par_classe(nom):
+        originale = StyleRuleParent.__dict__[nom].__func__
+        cache = {}
+
+        @functools.wraps(originale)
+        def memorisee(cls):
+            try:
+                return cache[cls]
+            except KeyError:
+                resultat = cache[cls] = originale(cls)
+                return resultat
+
+        setattr(StyleRuleParent, nom, classmethod(memorisee))
+
+    def cle_assainie(classe):
+        originale = classe.__dict__["_sanitize_key"].__func__
+        en_cache = functools.lru_cache(maxsize=None)(originale)
+
+        @functools.wraps(originale)
+        def memorisee(key):
+            if type(key) is str:
+                return en_cache(key)
+            return originale(key)
+
+        classe._sanitize_key = staticmethod(memorisee)
+
+    par_classe("get_attributes")
+    par_classe("get_attr_options")
+    for classe in list(vars(qstylizer.style).values()):
+        if (isinstance(classe, type)
+                and isinstance(classe.__dict__.get("_sanitize_key"), staticmethod)):
+            cle_assainie(classe)
+
+
+try:
+    _smartos_qstylizer_memo()
+except Exception:
+    # Une optimisation ne doit jamais empecher Spyder de s'ouvrir.
+    import traceback
+    traceback.print_exc()
+
 # Local imports
 from spyder.api.config.mixins import SpyderConfigurationAccessor
 from spyder.api.fonts import SpyderFontType, SpyderFontsMixin
 from spyder.api.utils import classproperty
 from spyder.config.gui import is_dark_interface
 from spyder.utils.palette import SpyderPalette
+
+
+# Volet qui a le focus eclairci de ce facteur (ajout SmartOS, cf. patch_spyder_colors.py et
+# patch_spyder_focus_volet.py) : QColor.lighter, le meme que les greffons Claude et Konsole.
+SMARTOS_ECLAIRCISSEMENT = 112
+
+
+def smartos_editor_background():
+    """Couleur de fond de l'editeur de texte (fond du theme de coloration syntaxique actif).
+
+    Ajout SmartOS (cf. Commun/scripts/patch_spyder_colors.py) : sert a aligner la barre d'outils
+    principale et les separateurs de docks sur l'editeur. Import local pour ne pas creer d'import
+    circulaire avec spyder.config.manager au chargement de ce module.
+    """
+    try:
+        from spyder.config.gui import get_color_scheme
+        from spyder.config.manager import CONF
+        return get_color_scheme(CONF.get('appearance', 'selected'))['background']
+    except Exception:
+        return SpyderPalette.COLOR_BACKGROUND_1
 
 
 # =============================================================================
@@ -98,9 +172,11 @@ class SpyderStyleSheet:
         return self._stylesheet
 
     def to_string(self):
-        if self._stylesheet.toString() == "":
+        feuille = self._stylesheet.toString()  # SmartOS (_smartos_to_string_unique)
+        if feuille == "":
             self.set_stylesheet()
-        return self._stylesheet.toString()
+            feuille = self._stylesheet.toString()
+        return feuille
 
     def get_copy(self):
         """
@@ -343,6 +419,59 @@ class AppStylesheet(SpyderStyleSheet, SpyderConfigurationAccessor):
             padding=f"{AppStyle.MarginSize - 1}px 0px",
         )
 
+        # Barre de statut a la couleur de fond de l'editeur (ajout SmartOS, cf.
+        # Commun/scripts/patch_spyder_colors.py), comme la barre d'outils et les separateurs.
+        smartos_background = smartos_editor_background()
+        css.QStatusBar.setValues(
+            background=smartos_background,
+            backgroundColor=smartos_background,
+            border=f'1px solid {smartos_background}',
+        )
+
+        # Barres de defilement sans fleches (ajout SmartOS, cf. patch_spyder_colors.py) : la
+        # gouttiere occupe toute la longueur, la marge de 16 px reservee aux fleches disparait.
+        # Gouttiere SANS contour (« peux-tu enlever les contours de toutes les barres de
+        # defilement », l'utilisateur, 31/10/2026 ; il etait a demi transparent depuis le 11/10).
+        # Gouttiere TRANSPARENTE (meme jour : « il faut aussi que le fond des barres de
+        # defilement s'eclaircisse comme le fond des fenetres quand elles ont le focus. tu ne
+        # peux pas juste mettre le fond transparent ? ») : on y voit le fond du widget qui la
+        # porte, eclairci au focus (banc du 31/10 : editeur et vues, gouttiere = fond de la vue).
+        # Curseur sans contour, et barre affinee de 16 a 12px (curseur de 6px).
+        for orientation, epaisseur in (('vertical', 'width'), ('horizontal', 'height')):
+            css[f'QScrollBar:{orientation}'].setValues(
+                margin='2px', border='0px', backgroundColor='transparent',
+                **{epaisseur: '12px'}
+            )
+            for etat in ('', ':hover', ':focus'):
+                css[f'QScrollBar::handle:{orientation}{etat}'].setValues(border='0px')
+            for ligne in ('add-line', 'sub-line'):
+                for etat in ('', ':hover', ':on'):
+                    css[f'QScrollBar::{ligne}:{orientation}{etat}'].setValues(
+                        width='0px', height='0px', margin='0px'
+                    )
+        # Conteneurs des barres transparents eux aussi : la regle QWidget de QDarkStyle leur donne
+        # un fond opaque #19232D, que la gouttiere transparente laissait voir dans l'editeur et la
+        # console IPython (constat de l'utilisateur le 31/10/2026). Qt les nomme ainsi
+        # (QAbstractScrollAreaScrollBarContainer). Banc du meme jour, vrai CodeEditor et vraie
+        # console qtconsole : gouttiere = fond eclairci au focus, #19232D sans la regle.
+        # Selecteur [objectName=...] et non #nom : qstylizer change les _ d'un #nom en -.
+        for conteneur in ('qt_scrollarea_vcontainer', 'qt_scrollarea_hcontainer'):
+            css.QWidget[f'[objectName="{conteneur}"]'].setValues(backgroundColor='transparent')
+
+        # Separateurs de docks a la couleur de fond de l'editeur (ajout SmartOS, cf.
+        # Commun/scripts/patch_spyder_colors.py). L'etat :hover reste volontairement distinct.
+        css['QMainWindow::separator'].setValues(
+            backgroundColor=smartos_editor_background()
+        )
+
+        # Vues arbre, liste et table eclaircies quand elles ont le focus (ajout SmartOS, cf.
+        # patch_spyder_colors.py), comme les volets des greffons Claude et Konsole : demande de
+        # l'utilisateur, 11/10/2026 (explorateur de fichiers, plan, recherche...).
+        from qtpy.QtGui import QColor
+        for view in ['QTreeView', 'QListView', 'QTableView', 'QColumnView']:
+            css[f'{view}:focus'].setValues(backgroundColor=QColor(
+                SpyderPalette.COLOR_BACKGROUND_1).lighter(SMARTOS_ECLAIRCISSEMENT).name())
+
 
 APP_STYLESHEET = AppStylesheet()
 
@@ -388,6 +517,12 @@ class ApplicationToolbarStylesheet(SpyderStyleSheet):
         # Remove indicator for popup mode
         css['QToolBar QToolButton::menu-indicator'].setValues(
             image='none'
+        )
+
+        # Barre d'outils principale a la couleur de fond de l'editeur (ajout SmartOS, cf.
+        # Commun/scripts/patch_spyder_colors.py) au lieu de COLOR_BACKGROUND_4.
+        css.QToolBar.setValues(
+            backgroundColor=smartos_editor_background()
         )
 
 
@@ -567,6 +702,72 @@ class PanesTabBarStyleSheet(PanesToolbarStyleSheet, BaseTabBarStyleSheet):
             css[f'QTabBar{self.OBJECT_NAME} QToolButton'].setValues(
                 padding=f'{5 if WIN else 7}px',
             )
+
+        # Onglet actif en bleu quand son volet a le focus (ajout SmartOS, cf.
+        # patch_spyder_colors.py) : contour a la couleur du liseret de focus de qdarkstyle, fond
+        # eclairci comme le contenu du volet. La propriete smartos_focus est posee sur la barre
+        # par spyder/widgets/tabs.py (patch_spyder_focus_volet.py), qui suit le focus.
+        from qtpy.QtGui import QColor
+        for state in ['selected', 'selected:hover']:
+            css[f'QTabBar{self.OBJECT_NAME}[smartos_focus="true"]::tab:{state}'].setValues(
+                borderColor=SpyderPalette.COLOR_ACCENT_3,
+                backgroundColor=QColor(smartos_editor_background()).lighter(
+                    SMARTOS_ECLAIRCISSEMENT).name(),
+            )
+
+        # Onglet actif ouvert sur son volet (ajout SmartOS, cf. patch_spyder_colors.py) : il a un
+        # contour en haut, a gauche et a droite, pas en bas, et le cadre du volet s'interrompt
+        # sous lui. Le volet remonte de 1px sous la barre (top) pour que la derniere ligne de
+        # l'onglet actif, au fond de l'editeur, recouvre le trait haut du cadre (1px partout
+        # depuis le 11/10/2026 ; avec 2px, les onglets descendaient trop bas) ; la barre et les
+        # autres onglets deviennent transparents et s'arretent 1px au-dessus. Le premier onglet
+        # perd 1px de la marge gauche de qdarkstyle (2px) : contour de l'onglet et cadre du volet
+        # sur la meme verticale (mesure en documentMode, celui des vrais volets). Un onglet seul
+        # est :only-one et non :first : sans lui, les volets a un seul onglet (console, Claude,
+        # Terminal) gardaient 1px de decalage (signale par l'utilisateur le 12/10/2026). Le coin
+        # haut-gauche du cadre devient droit sous le flanc du premier onglet ACTIF, sinon son
+        # arrondi de 4px decroche ; en documentMode ce cadre n'est pas ::pane mais la bordure de
+        # la page (QAbstractScrollArea de qdarkstyle), d'ou la regle en cascade sur les pages. Le
+        # coin haut-droit aussi, sous un onglet actif qui touche le bord droit du volet. Ailleurs
+        # les deux coins restent arrondis (« le contour de l'editeur n'a pas les coins haut-gauche
+        # et haut-droit arrondis », l'utilisateur, 01/11/2026) : les proprietes smartos_coin_*
+        # sont posees sur la page par TabBar (patch_spyder_arrondi_onglet.py). ::pane perd sa
+        # bordure droite (invisible, mais elle rentrait la page de 1px : le flanc d'un onglet au
+        # bord droit tombait a cote du bord droit du cadre, mesure au banc le 12/10/2026).
+        # padding-bottom compense le soulignement de 3px retire : texte au meme niveau.
+        css['QTabWidget::pane'].setValues(
+            top='-1px', borderTopLeftRadius='0px', borderRight='0px')
+        css['QAbstractScrollArea[smartos_coin_gauche="true"]'].setValues(
+            borderTopLeftRadius='0px')
+        css['QAbstractScrollArea[smartos_coin_droit="true"]'].setValues(
+            borderTopRightRadius='0px')
+        css[f'QTabBar{self.OBJECT_NAME}'].setValues(background='transparent')
+        css[f'QTabBar{self.OBJECT_NAME}::tab'].setValues(
+            marginBottom='1px', background='transparent', borderBottomColor='transparent')
+        for position in ['first', 'only-one']:  # un onglet seul n'est pas :first
+            css[f'QTabBar{self.OBJECT_NAME}::tab:{position}'].setValues(marginLeft='1px')
+        for state in ['selected', 'selected:hover']:
+            css[f'QTabBar{self.OBJECT_NAME}::tab:{state}'].setValues(
+                backgroundColor=smartos_editor_background(),
+                border=f'1px solid {SpyderPalette.COLOR_BACKGROUND_4}',
+                borderBottom='0px',
+                borderTopLeftRadius='4px',
+                borderTopRightRadius='4px',
+                marginBottom='0px',
+                paddingBottom='7px',
+            )
+
+        # Onglet survole eclairci, sans contour bleu (ajout SmartOS, cf. patch_spyder_colors.py).
+        # Demande de l'utilisateur, 24/10/2026 : « quand un onglet est survole, son contour prend
+        # le meme bleu que l'onglet qui a le focus. On ne peut pas juste se contenter de
+        # l'eclaircissement du fond ? » Le bleu venait de qdarkstyle (::tab:top:!selected:hover).
+        # Le contour devient transparent plutot que nul : memes largeurs, l'onglet ne bouge pas.
+        from qtpy.QtGui import QColor
+        css[f'QTabBar{self.OBJECT_NAME}::tab:!selected:hover'].setValues(
+            borderColor='transparent',
+            backgroundColor=QColor(smartos_editor_background()).lighter(
+                SMARTOS_ECLAIRCISSEMENT).name(),
+        )
 
 
 class BaseDockTabBarStyleSheet(BaseTabBarStyleSheet):
@@ -927,3 +1128,75 @@ class DialogStyle(SpyderFontsMixin):
             return f"{2 * AppStyle.MarginSize}px {4 * AppStyle.MarginSize}px"
         else:
             return f"{AppStyle.MarginSize + 1}px {AppStyle.MarginSize}px"
+
+
+# ---- SmartOS (_smartos_feuille_app_cache) : feuille de style de l'application gardee sur disque --
+# La construire demandait 78 ms a chaque lancement (analyse de la feuille de QDarkStyle en python
+# pur). Voir spyder_patch/patch_spyder_feuille_app_cache.py du generator.
+def _smartos_feuille_app_cache():
+    import hashlib
+    import json
+
+    construire = AppStylesheet.to_string
+    objet_amont = AppStylesheet.get_stylesheet
+
+    def cle_de(self, brute):
+        ingredients = [
+            brute,
+            sorted((nom, valeur) for nom in dir(SpyderPalette)
+                   if not nom.startswith("_")
+                   for valeur in [getattr(SpyderPalette, nom)] if isinstance(valeur, str)),
+            self.get_conf('app_font/family', section='appearance'),
+            self.get_conf('app_font/size', section='appearance'),
+            AppStyle._fs, AppStyle.ComboBoxMinHeight, sys.platform,
+        ]
+        # Fond du theme de coloration de l'editeur : le correctif SmartOS des couleurs le pose
+        # sur la barre d'etat et les separateurs (absent si ce correctif n'est pas applique).
+        fond_editeur = globals().get("smartos_editor_background")
+        if fond_editeur is not None:
+            ingredients.append(fond_editeur())
+        for fichier in (__file__, qstylizer.style.__file__):
+            etat = os.stat(fichier)
+            ingredients.append((etat.st_mtime_ns, etat.st_size))
+        return hashlib.sha1(repr(ingredients).encode("utf-8")).hexdigest()
+
+    def to_string(self):
+        if self._stylesheet_as_string is not None:
+            return self._stylesheet_as_string
+        chemin = cle = None
+        try:
+            from spyder.config.base import get_conf_path
+
+            chemin = get_conf_path("smartos_feuille_app.json")
+            # Toujours appele : enregistre les ressources Qt que la feuille reference.
+            cle = cle_de(self, qdarkstyle.load_stylesheet(palette=SpyderPalette))
+            with open(chemin, encoding="utf-8") as fichier:
+                garde = json.load(fichier)
+            if garde["cle"] == cle and garde["feuille"]:
+                self._smartos_objet_a_construire = True
+                self._stylesheet_as_string = garde["feuille"]
+                return self._stylesheet_as_string
+        except Exception:
+            pass
+        feuille = construire(self)
+        if cle is not None:
+            try:
+                provisoire = "%s.%d" % (chemin, os.getpid())
+                with open(provisoire, "w", encoding="utf-8") as fichier:
+                    json.dump({"cle": cle, "feuille": feuille}, fichier)
+                os.replace(provisoire, chemin)
+            except Exception:
+                pass
+        return feuille
+
+    def get_stylesheet(self):
+        if getattr(self, "_smartos_objet_a_construire", False):
+            self._smartos_objet_a_construire = False
+            self.set_stylesheet()
+        return objet_amont(self)
+
+    AppStylesheet.to_string = to_string
+    AppStylesheet.get_stylesheet = get_stylesheet
+
+
+_smartos_feuille_app_cache()

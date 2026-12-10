@@ -165,11 +165,16 @@ class CloseTabButton(QToolButton):
         # Size
         size = self.SIZE
         self.resize(size + 2, size + 6)
-        self.setIconSize(QSize(size, size))
+        # Croix de 14 px au lieu de 16 (ajout SmartOS, cf.
+        # patch_spyder_close_tab_transparent.py) : le bouton, lui, garde sa taille.
+        self.setIconSize(QSize(size - 2, size - 2))
 
         # Colors for different states
-        self._selected_tab_color = SpyderPalette.COLOR_BACKGROUND_5
-        self._not_selected_tab_color = SpyderPalette.COLOR_BACKGROUND_4
+        # Croix d'onglet a fond transparent (ajout SmartOS, cf.
+        # patch_spyder_close_tab_transparent.py) : deux ecritures du transparent, pour que la
+        # comparaison _tab_color == _selected_tab_color distingue encore actif et inactif.
+        self._selected_tab_color = 'transparent'
+        self._not_selected_tab_color = 'rgba(0, 0, 0, 0)'
 
         self._hover_selected_tab_color = SpyderPalette.COLOR_BACKGROUND_6
         self._hover_not_selected_tab_color = SpyderPalette.COLOR_BACKGROUND_5
@@ -185,10 +190,12 @@ class CloseTabButton(QToolButton):
         # Stylesheet
         self.css = qstylizer.style.StyleSheet()
         self.css.QToolButton.setValues(
-            marginTop='9px',
-            marginBottom='-7px',
-            marginLeft='3px' if MAC else '2px',
-            marginRight='-7px' if MAC else '-6px',
+            # Croix plus basse et plus a gauche (ajout SmartOS, cf.
+            # patch_spyder_close_tab_transparent.py) : bas aligne sur le texte.
+            marginTop='11px',
+            marginBottom='-9px',
+            marginLeft='-1px' if MAC else '-2px',
+            marginRight='-3px' if MAC else '-2px',
             padding='0px',
             paddingTop='-5px' if (MAC or WIN) else '-8px',
             borderRadius='3px'
@@ -252,6 +259,147 @@ class CloseTabButton(QToolButton):
         self.setStyleSheet(self.css.toString())
 
 
+# Conge concave au pied de l'onglet actif (ajout SmartOS, cf.
+# patch_spyder_arrondi_onglet.py) : peint par TabBar.paintEvent APRES celui de QTabBar,
+# dans la bande sous les onglets, avec les couleurs de PanesTabBarStyleSheet.
+from qtpy import QT5
+from qtpy.QtCore import QRectF, QTimer
+from qtpy.QtGui import QColor, QPainter, QPainterPath, QPen, QRegion
+from qtpy.QtWidgets import QAbstractScrollArea, QStyle
+from spyder.utils.stylesheet import (
+    SMARTOS_ECLAIRCISSEMENT, smartos_editor_background)
+
+SMARTOS_RAYON_CONGE = 5
+
+
+def _smartos_onglet_tire(barre):
+    # Pendant un glisser (setMovable), Qt peint l'onglet tire dans un widget enfant prive
+    # (QMovableTabWidget, sans meta-objet propre : classe 'QWidget') qui suit la souris,
+    # tandis que tabRect reste a la place d'origine. Rend ce widget, ou None hors glisser.
+    # Les boutons d'onglet ont leur propre classe (CloseButton de Qt, CoinDOnglet du greffon
+    # Claude). QWidget : deja importe en tete de tabs.py.
+    for enfant in barre.children():
+        if (isinstance(enfant, QWidget) and enfant.isVisible()
+                and enfant.metaObject().className() == 'QWidget'):
+            return enfant
+    return None
+
+
+def _smartos_touche_le_bord_droit(barre, zone):
+    # Bord droit de l'onglet sur celui du QTabWidget (coordonnees du parent de la barre).
+    parent = barre.parentWidget()
+    return (parent is not None
+            and barre.mapTo(parent, zone.topRight()).x() + 1 >= parent.width())
+
+
+def _smartos_coins_du_cadre(barre):
+    # Coins hauts du cadre de la page courante : carres sous un flanc SANS conge (premier
+    # onglet a gauche, onglet au bord droit a droite), ou le flanc descend tout droit dans le
+    # bord ; arrondis partout ailleurs. Proprietes dynamiques posees sur les
+    # QAbstractScrollArea de la page (son cadre en documentMode), lues par la feuille de
+    # PanesTabBarStyleSheet (patch_spyder_colors.py). Appele depuis paintEvent, qui suit
+    # changement d'onglet, deplacement et redimensionnement ; le repolissage est differe d'un
+    # tour de boucle (jamais pendant une peinture) et n'a lieu que si une valeur change.
+    parent = barre.parentWidget()
+    i = barre.currentIndex()
+    if not isinstance(parent, QTabWidget) or i < 0:
+        return
+    page = parent.currentWidget()
+    if page is None:
+        return
+    voulu = (i == 0, _smartos_touche_le_bord_droit(barre, barre.tabRect(i)))
+    if (bool(page.property('smartos_coin_gauche')),
+            bool(page.property('smartos_coin_droit'))) == voulu:
+        return
+
+    def appliquer():
+        try:
+            cadres = [page] + page.findChildren(QAbstractScrollArea)
+        except RuntimeError:
+            return  # page detruite entre-temps
+        for cadre in cadres:
+            cadre.setProperty('smartos_coin_gauche', voulu[0])
+            cadre.setProperty('smartos_coin_droit', voulu[1])
+            if isinstance(cadre, QAbstractScrollArea):
+                cadre.style().unpolish(cadre)
+                cadre.style().polish(cadre)
+                cadre.update()
+
+    # La page porte la valeur des maintenant : les peintures suivantes ne relancent rien.
+    page.setProperty('smartos_coin_gauche', voulu[0])
+    page.setProperty('smartos_coin_droit', voulu[1])
+    QTimer.singleShot(0, appliquer)
+
+
+def _smartos_peindre_conges(barre, peintre):
+    # SpyderPalette : deja importe en tete de tabs.py.
+    i = barre.currentIndex()
+    if i < 0:
+        return
+    zone = barre.tabRect(i)
+    # Flanc gauche sur la colonne de la bordure de l'onglet, decalee de la marge gauche de la
+    # feuille (2px de qdarkstyle ; le premier onglet n'a pas de conge gauche).
+    marge = 2
+    tire = _smartos_onglet_tire(barre)
+    if tire is not None:
+        # L'onglet tire est l'onglet actif (la pression le selectionne). Qt le peint dans son
+        # widget avec PM_TabBarTabOverlap de jeu de chaque cote, a la largeur qu'il avait a la
+        # pression (tabRect peut changer ensuite) ; Qt 5 le peint en OnlyOneTab, donc avec la
+        # marge 1px de ::tab:only-one (patch_spyder_colors.py). Mesure au banc, Qt 5 et 6.
+        jeu = barre.style().pixelMetric(QStyle.PM_TabBarTabOverlap, None, barre)
+        zone = tire.geometry().adjusted(jeu, 0, -jeu, 0)
+        if QT5:
+            marge = 1
+    focus = bool(barre.property('smartos_focus'))
+    bord = QColor(SpyderPalette.COLOR_ACCENT_3 if focus
+                  else SpyderPalette.COLOR_BACKGROUND_4)
+    # Un greffon qui teint ses onglets (couleur d'etat du greffon Claude) pose la teinte de
+    # l'onglet actif, NON eclaircie, dans cette propriete : le conge prolonge l'onglet.
+    fond = QColor(barre.property('smartos_fond_onglet') or smartos_editor_background())
+    if focus:
+        fond = fond.lighter(SMARTOS_ECLAIRCISSEMENT)
+    rayon = SMARTOS_RAYON_CONGE
+    # Le trait haut du cadre du volet est la derniere ligne de la barre (pane top:-1px) ; le
+    # flanc droit est sur la derniere colonne de l'onglet, aucune marge a droite. Un
+    # trait de 1px a son centre au milieu du pixel : l'arc part et arrive sur ces centres
+    # (+ 0.5), sinon il bave sur deux pixels au lieu de prolonger les traits nets.
+    ligne_cadre = barre.height() - 1
+    gauche = zone.left() + marge
+    droite = zone.right()
+    cotes = [cote for cote in (-1, 1)
+             if not ((cote < 0 and i == 0)
+                     or (cote > 0 and _smartos_touche_le_bord_droit(barre, zone)))]
+    if tire is not None:
+        # Le widget de l'onglet tire est peint APRES la barre : ses flancs descendraient tout
+        # droit sur le pied des conges. On lui retire, sous le depart des arcs, la bande qui va
+        # de son bord a chaque flanc dote d'un conge (flanc compris) : la barre y peint seule.
+        haut = ligne_cadre - rayon + 1 - tire.y()
+        masque = QRegion(tire.rect())
+        for cote in cotes:
+            x = (gauche if cote < 0 else droite) - tire.x()
+            masque -= QRegion(0 if cote < 0 else x, haut,
+                              x + 1 if cote < 0 else tire.width() - x, tire.height())
+        # setMask repeint la barre : sans ce test, chaque paintEvent en relance un (mesure).
+        if masque != tire.mask():
+            tire.setMask(masque)
+    peintre.setRenderHint(QPainter.Antialiasing)
+    peintre.setPen(QPen(bord, 1))
+    for cote in cotes:
+        flanc = gauche if cote < 0 else droite
+        # Disque tangent au flanc et au trait du cadre, a l'exterieur de l'onglet : le fond de
+        # l'onglet recouvre le coin entre l'arc et ces deux traits, bouts de traits compris
+        # (sinon ils continuent tout droit et l'arc reste cache dans leur angle), puis l'arc.
+        centre_x = flanc + 0.5 + cote * rayon
+        centre_y = ligne_cadre + 0.5 - rayon
+        cercle = QRectF(centre_x - rayon, centre_y - rayon, 2 * rayon, 2 * rayon)
+        coin = QPainterPath()
+        coin.addRect(QRectF(centre_x if cote < 0 else flanc, centre_y,
+                            rayon + 0.5, rayon + 0.5))
+        disque = QPainterPath()
+        disque.addEllipse(cercle)
+        peintre.fillPath(coin.subtracted(disque), fond)
+        peintre.drawArc(cercle, (270 if cote < 0 else 180) * 16, 90 * 16)
+
 class TabBar(QTabBar):
     """Tabs base class with drag and drop support"""
     sig_move_tab = Signal((int, int), (str, int, int))
@@ -283,6 +431,15 @@ class TabBar(QTabBar):
         # Signals
         self.currentChanged.connect(self._on_tab_changed)
         self.tabMoved.connect(self._on_tab_moved)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        # Conge concave au pied de l'onglet actif (ajout SmartOS).
+        peintre = QPainter(self)
+        _smartos_peindre_conges(self, peintre)
+        peintre.end()
+        # Coins hauts du cadre de la page : arrondis sauf sous un flanc sans conge.
+        _smartos_coins_du_cadre(self)
 
     def refresh_style(self):
         """Refresh the widget style."""
@@ -418,6 +575,36 @@ class TabBar(QTabBar):
                 close_btn.index = i
 
 
+# Suivi du volet qui a le focus (ajout SmartOS, cf. patch_spyder_focus_volet.py) : la
+# barre 'pane-tabbar' du volet qui contient le widget qui a le focus porte la propriete
+# smartos_focus, que lit PanesTabBarStyleSheet (onglet actif en bleu).
+_smartos_barre_focus = None
+_smartos_suivi_branche = False
+
+
+def _smartos_suivre_focus(_ancien, nouveau):
+    global _smartos_barre_focus
+    widget = nouveau
+    while widget is not None and not (
+            isinstance(widget, QTabWidget)
+            and widget.tabBar().objectName() == 'pane-tabbar'):
+        widget = widget.parentWidget()
+    barre = widget.tabBar() if widget is not None else None
+    if barre is _smartos_barre_focus:
+        return
+    for cible, etat in ((_smartos_barre_focus, False), (barre, True)):
+        if cible is None:
+            continue
+        try:
+            cible.setProperty('smartos_focus', etat)
+            cible.style().unpolish(cible)
+            cible.style().polish(cible)
+            cible.update()
+        except RuntimeError:
+            pass  # barre deja detruite (volet ferme)
+    _smartos_barre_focus = barre
+
+
 class BaseTabs(QTabWidget):
     """TabWidget with context menu and corner widgets"""
     sig_close_tab = Signal(int)
@@ -431,6 +618,11 @@ class BaseTabs(QTabWidget):
         # See spyder-ide/spyder#18817
         self.setElideMode(Qt.ElideNone)
         self.tabBar().setObjectName('pane-tabbar')
+        global _smartos_suivi_branche
+        if not _smartos_suivi_branche:
+            from qtpy.QtWidgets import QApplication
+            QApplication.instance().focusChanged.connect(_smartos_suivre_focus)
+            _smartos_suivi_branche = True
 
         self.corner_widgets = {}
         self.menu_use_tooltips = menu_use_tooltips
@@ -461,6 +653,12 @@ class BaseTabs(QTabWidget):
         corner_widgets[Qt.TopLeftCorner] += [self.browse_button]
 
         self.set_corner_widgets(corner_widgets)
+
+        # Bouton "Browse tabs" masque (ajout SmartOS, cf.
+        # Commun/scripts/patch_spyder_dock_browse_tabs.py) : navigation entre onglets jugee
+        # inutile, retiree de tous les panneaux a onglets d'un coup (demande utilisateur).
+        if hasattr(self, "browse_button"):
+            self.browse_button.hide()
 
     def update_browse_tabs_menu(self):
         """Update browse tabs menu"""

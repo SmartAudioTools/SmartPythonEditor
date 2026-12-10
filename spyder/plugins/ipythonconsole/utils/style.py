@@ -73,4 +73,12 @@ def create_qss_style(color_scheme):
                                    inverted_font_color,
                                    inverted_background_color)
 
+    # Variante :focus eclaircie (ajout SmartOS, cf. patch_spyder_focus_volet.py).
+    from qtpy.QtGui import QColor
+    from spyder.utils.stylesheet import SMARTOS_ECLAIRCISSEMENT
+    sheet_formatted += (
+        'QPlainTextEdit:focus, QTextEdit:focus, ControlWidget:focus '
+        '{ background-color: %s; }' % QColor(background_color).lighter(
+            SMARTOS_ECLAIRCISSEMENT).name())
+
     return (sheet_formatted, dark_color(font_color))

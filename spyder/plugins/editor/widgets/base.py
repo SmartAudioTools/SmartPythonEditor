@@ -165,6 +165,11 @@ class TextEditBaseWidget(
             self.setObjectName(self.__class__.__name__ + str(id(self)))
         style = "QPlainTextEdit#%s {background: %s; color: %s;}" % \
                 (self.objectName(), background.name(), foreground.name())
+        # Variante :focus eclaircie (ajout SmartOS, cf. patch_spyder_focus_volet.py).
+        from spyder.utils.stylesheet import SMARTOS_ECLAIRCISSEMENT
+        style += "QPlainTextEdit#%s:focus {background: %s;}" % (
+            self.objectName(),
+            background.lighter(SMARTOS_ECLAIRCISSEMENT).name())
         self.setStyleSheet(style)
 
     # ---- Extra selections

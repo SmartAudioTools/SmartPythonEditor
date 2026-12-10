@@ -28,8 +28,8 @@ import textwrap
 
 # Third party imports
 from IPython.core.inputtransformer2 import TransformerManager
-import nbformat as nbformat
-from nbconvert import PythonExporter as nbexporter
+# Ajout SmartOS (_smartos_lazy_demarrage:nbformat) : import differe dans les 2 fonction(s) qui s'en servent.
+# Ajout SmartOS (_smartos_lazy_demarrage:nbconvert) : import differe dans les 1 fonction(s) qui s'en servent.
 from packaging.version import parse
 from qtpy import QT_VERSION
 from qtpy.QtCore import (
@@ -131,6 +131,18 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
     """Source Code Editor Widget based exclusively on Qt"""
 
     CONF_SECTION = 'editor'
+
+    # Marges eclaircies quand l'editeur a le focus (ajout SmartOS, cf.
+    # patch_spyder_focus_volet.py) : les sept peintres des marges lisent cette propriete.
+    @property
+    def sideareas_color(self):
+        from spyder.utils.stylesheet import SMARTOS_ECLAIRCISSEMENT
+        couleur = self._smartos_sideareas_color
+        return couleur.lighter(SMARTOS_ECLAIRCISSEMENT) if self.hasFocus() else couleur
+
+    @sideareas_color.setter
+    def sideareas_color(self, couleur):
+        self._smartos_sideareas_color = couleur
 
     LANGUAGES = {
         'Python': (sh.PythonSH, '#'),
@@ -333,6 +345,8 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
 
         # Folding
         self.folding_panel = self.panels.register(FoldingPanel())
+        self.focus_changed.connect(
+            lambda: [panel.update() for panel in self.panels])
 
         # Line number area management
         self.linenumberarea = self.panels.register(LineNumberArea())
@@ -2895,6 +2909,7 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
 
     def clear_all_output(self):
         """Removes all output in the ipynb format (Json only)"""
+        import nbformat as nbformat  # _smartos_lazy_demarrage:nbformat
         try:
             nb = nbformat.reads(self.toPlainText(), as_version=4)
             if nb.cells:
@@ -2918,6 +2933,8 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
 
     def convert_notebook(self):
         """Convert an IPython notebook to a Python script in editor"""
+        import nbformat as nbformat  # _smartos_lazy_demarrage:nbformat
+        from nbconvert import PythonExporter as nbexporter  # _smartos_lazy_demarrage:nbconvert
         try:
             nb = nbformat.reads(self.toPlainText(), as_version=4)
             script = nbexporter().from_notebook_node(nb)[0]

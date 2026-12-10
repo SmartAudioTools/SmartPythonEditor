@@ -124,17 +124,21 @@ class IconManager():
             'keyboard':                [('mdi.keyboard',), {'color': self.MAIN_FG_COLOR}],
             'eyedropper':              [('mdi.eyedropper',), {'color': self.MAIN_FG_COLOR}],
             'tooloptions':             [('mdi.menu',), {'color': self.MAIN_FG_COLOR}],
-            'filenew':                 [('mdi.file',), {'color': self.MAIN_FG_COLOR}],
+            # PATCH SmartOS [SmartOS icone-fichier filenew] (26/07/2026) : entree RETIREE du
+            # dictionnaire des glyphes, a dessein. icon() consultant _qtaargs AVANT le
+            # dossier d'images, c'est son ABSENCE ici qui fait servir le fichier
+            # spyder/images/{dark,light}/filenew.svg (depose par installation_SmartPythonEditor.sh
+            # depuis Commun/icones/spyder/). Cf. patch_spyder_icones_fichier.py.
             'fileopen':                [('mdi.folder-open',), {'color': self.MAIN_FG_COLOR}],
             'revert':                  [('mdi.undo',), {'color': self.MAIN_FG_COLOR}],
             'filesave':                [('mdi.content-save',), {'color': self.MAIN_FG_COLOR}],
             'save_all':                [('mdi.content-save-all',), {'color': self.MAIN_FG_COLOR}],
             'filesaveas':              [('mdi.content-save-edit',), {'color': self.MAIN_FG_COLOR}],
             'print':                   [('mdi.printer',), {'color': self.MAIN_FG_COLOR}],
-            'fileclose':               [('mdi.close',), {'color': self.MAIN_FG_COLOR}],
-            'breakpoint_transparent':  [('mdi.checkbox-blank-circle',), {'color': SpyderPalette.COLOR_ERROR_1, 'opacity': 0.75, 'scale_factor': 0.9}],
-            'breakpoint_big':          [('mdi.checkbox-blank-circle',), {'color': SpyderPalette.ICON_4, 'scale_factor': 0.9} ],
-            'breakpoint_cond_big':     [('mdi.help-circle',), {'color': SpyderPalette.ICON_4, 'scale_factor': 0.9},],
+            'fileclose':               [('ph.x-light',), {'color': self.MAIN_FG_COLOR}],
+            'breakpoint_transparent':  [('mdi.checkbox-blank-circle',), {'color': SpyderPalette.ICON_2, 'opacity': 0.55, 'scale_factor': 0.9}],
+            'breakpoint_big':          [('mdi.checkbox-blank-circle',), {'color': SpyderPalette.ICON_2, 'scale_factor': 0.9} ],
+            'breakpoint_cond_big':     [('mdi.help-circle',), {'color': SpyderPalette.ICON_2, 'scale_factor': 0.9},],
             'breakpoints':             [('mdi.dots-vertical',), {'color': self.MAIN_FG_COLOR}],
             'arrow_debugger':          [('mdi.arrow-right-bold',), {'color': SpyderPalette.ICON_2, 'scale_factor': 1.5}],
             'arrow-step-over':         [('mdi.debug-step-over',), {'color': SpyderPalette.ICON_2}],
@@ -231,7 +235,7 @@ class IconManager():
             'browse_tab':              [('mdi.tab',), {'color': self.MAIN_FG_COLOR}],
             'filelist':                [('mdi.view-list',), {'color': self.MAIN_FG_COLOR}],
             'newwindow':               [('mdi.window-maximize',), {'color': self.MAIN_FG_COLOR}],
-            'close_panel':             [('mdi.close-box-outline',), {'color': self.MAIN_FG_COLOR}],
+            'close_panel':             [('ph.x-square-light',), {'color': self.MAIN_FG_COLOR}],
             'fromcursor':              [('mdi.cursor-pointer',), {'color': self.MAIN_FG_COLOR, 'rotated': 90}],
             'filter':                  [('mdi.filter',), {'color': self.MAIN_FG_COLOR}],
             'folder_new':              [('mdi.folder-plus',), {'color': self.MAIN_FG_COLOR}],
@@ -246,7 +250,7 @@ class IconManager():
             'ArrowBack':               [('mdi.arrow-left-bold-circle',), {'color': self.MAIN_FG_COLOR}],
             'ArrowForward':            [('mdi.arrow-right-bold-circle',), {'color': self.MAIN_FG_COLOR}],
             'DialogApplyButton':       [('mdi.check',), {'color': self.MAIN_FG_COLOR}],
-            'DialogCloseButton':       [('mdi.close',), {'color': self.MAIN_FG_COLOR}],
+            'DialogCloseButton':       [('ph.x-light',), {'color': self.MAIN_FG_COLOR}],
             'DirClosedIcon':           [('mdi.folder',), {'color': self.MAIN_FG_COLOR}],
             'DialogHelpButton':        [('mdi.lifebuoy',), {'color': self.MAIN_FG_COLOR}],
             'VideoIcon':               [('mdi.video',), {'color': self.MAIN_FG_COLOR}],
@@ -296,7 +300,7 @@ class IconManager():
             'prepend':                 [('mdi.arrow-collapse-left',), {'color': self.MAIN_FG_COLOR}],
             'append':                  [('mdi.arrow-collapse-right',), {'color': self.MAIN_FG_COLOR}],
             'undock':                  [('mdi.open-in-new',), {'color': self.MAIN_FG_COLOR}],
-            'close_pane':              [('mdi.window-close',), {'color': self.MAIN_FG_COLOR}],
+            'close_pane':              [('ph.x-light',), {'color': self.MAIN_FG_COLOR}],
             'toolbar_ext_button':      [('mdi.dots-horizontal',), {'color': self.MAIN_FG_COLOR}],
             'inapp_appeal':            [('mdi6.heart',), {'color': SpyderPalette.COLOR_HEART}],
             'update':                  [('mdi6.tray-arrow-down',), {'color': self.MAIN_FG_COLOR}],
@@ -344,7 +348,7 @@ class IconManager():
             'github':                  [('mdi.github',), {'color': self.MAIN_FG_COLOR}],
             # --- Spyder Tour --------------------------------------------------------
             'tour':                    [('mdi.compass',), {'color': self.MAIN_FG_COLOR}],
-            'tour.close':              [('mdi.close',), {'color': self.MAIN_FG_COLOR}],
+            'tour.close':              [('ph.x-light',), {'color': self.MAIN_FG_COLOR}],
             'tour.home':               [('mdi.skip-backward',), {'color': self.MAIN_FG_COLOR}],
             'tour.previous':           [('mdi.skip-previous',), {'color': self.MAIN_FG_COLOR}],
             'tour.next':               [('mdi.skip-next',), {'color': self.MAIN_FG_COLOR}],
@@ -594,3 +598,32 @@ def base64_from_icon_obj(icon_obj, width, height):
 
 
 MAIN_FG_COLOR = ima.MAIN_FG_COLOR
+
+
+# ---- SmartOS (_smartos_icones_memo) : icones SVG rendues une seule fois ------------------------
+# get_icon() rendait la meme image a chaque appel (129 appels pour 44 icones au demarrage). Voir
+# spyder_patch/patch_spyder_styles_icones_demarrage.py du generator.
+def _smartos_icones_memo():
+    from spyder.utils.image_path_manager import IMAGE_PATH_MANAGER
+
+    construire = IconManager.get_icon
+    chemins = IMAGE_PATH_MANAGER.IMG_PATH
+    gardees = {}
+
+    def get_icon(self, name, resample=False):
+        try:
+            # Le chemin fait partie de la cle : un greffon peut enregistrer plus tard un dossier
+            # d'images qui fournit (ou remplace) cette icone.
+            cle = (name, resample, chemins.get(name))
+            icone = gardees[cle]
+        except KeyError:
+            icone = gardees[cle] = construire(self, name, resample)
+        except TypeError:  # nom non hachable : comme en amont
+            return construire(self, name, resample)
+        return QIcon(icone)
+
+    get_icon.__doc__ = construire.__doc__
+    IconManager.get_icon = get_icon
+
+
+_smartos_icones_memo()
